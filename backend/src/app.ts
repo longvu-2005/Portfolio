@@ -1,7 +1,6 @@
 import cors from 'cors';
 import express from 'express';
 import { env } from './config/env';
-import { UPLOADS_DIR } from './config/multer';
 import { errorHandler } from './middlewares/error.middleware';
 import authRoutes from './routes/auth.routes';
 import categoryRoutes from './routes/category.routes';
@@ -14,15 +13,18 @@ const app = express();
 
 app.use(
   cors({
-    origin: env.corsOrigin,
+    origin: (origin, callback) => {
+      if (!origin || env.corsOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error(`Origin ${origin} not allowed by CORS`));
+      }
+    },
     credentials: true,
   })
 );
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-
-// Serve uploaded images statically
-app.use('/uploads', express.static(UPLOADS_DIR));
 
 // Health check
 app.get('/api/health', (_req, res) => {

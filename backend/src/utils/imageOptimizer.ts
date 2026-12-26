@@ -1,36 +1,43 @@
-import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
-import { UPLOADS_DIR } from '../config/multer';
+import { uploadBufferToStorage } from './supabaseStorage';
+
+function buildSafeBaseName(originalName: string, fallback = 'media'): string {
+  const ext = path.extname(originalName);
+  const cleaned = path
+    .basename(originalName, ext)
+    .replace(/[^a-zA-Z0-9_-]/g, '-')
+    .slice(0, 40);
+  return cleaned || fallback;
+}
 
 /**
- * Optimizes uploaded images (EXIF auto-rotate, max width 1280px, WebP quality 80)
- * and removes the original uncompressed file. Videos are returned as-is.
+ * Optimizes uploaded images in memory (EXIF auto-rotate, max width 1280px, WebP quality 80)
+ * and uploads them to Supabase Storage. Videos are uploaded as-is without sharp compression.
  */
 export async function optimizeUploadedMedia(
   file: Express.Multer.File
 ): Promise<string> {
+  const baseName = buildSafeBaseName(file.originalname, 'media');
+  const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
+
   if (file.mimetype.startsWith('video/')) {
-    return `/uploads/${file.filename}`;
+    const ext = path.extname(file.originalname).toLowerCase() || '.mp4';
+    const filename = `${baseName}-${uniqueSuffix}${ext}`;
+    return uploadBufferToStorage(
+      file.buffer,
+      'videos',
+      filename,
+      file.mimetype
+    );
   }
 
-  const ext = path.extname(file.filename);
-  const baseName = path.basename(file.filename, ext);
-  const outputFilename =
-    ext.toLowerCase() === '.webp' ? `${baseName}-opt.webp` : `${baseName}.webp`;
-  const outputPath = path.join(UPLOADS_DIR, outputFilename);
-
-  await sharp(file.path)
+  const optimizedBuffer = await sharp(file.buffer)
     .rotate()
     .resize({ width: 1280, withoutEnlargement: true })
     .webp({ quality: 80 })
-    .toFile(outputPath);
+    .toBuffer();
 
-  if (file.path !== outputPath && fs.existsSync(file.path)) {
-    await fs.promises.unlink(file.path).catch((err) => {
-      console.warn('[ImageOptimizer] Không thể xóa file gốc:', file.path, err);
-    });
-  }
-
-  return `/uploads/${outputFilename}`;
+  const filename = `${baseName}-${uniqueSuffix}.webp`;
+  return uploadBufferToStorage(optimizedBuffer, 'images', filename, 'image/webp');
 }

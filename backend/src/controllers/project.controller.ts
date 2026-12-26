@@ -1,45 +1,33 @@
-import fs from 'fs';
 import path from 'path';
 import { NextFunction, Request, Response } from 'express';
-import { getPool, sql } from '../config/db';
-import { UPLOADS_DIR } from '../config/multer';
+import { query } from '../config/db';
 import { AppError } from '../middlewares/error.middleware';
 import { Project } from '../types/models';
 import { optimizeUploadedMedia } from '../utils/imageOptimizer';
+import { deleteFileFromStorage } from '../utils/supabaseStorage';
 
 const PROJECT_SELECT_SQL = `
   SELECT
-    p.Id,
-    p.Title,
-    p.Description,
-    p.ImageUrl,
-    p.MediaType,
-    p.ProjectLink,
-    p.CategoryId,
-    c.Name AS CategoryName,
-    c.Slug AS CategorySlug,
-    p.EventYear,
-    p.EventDate,
-    p.Location,
-    p.IsShowreel,
-    p.IsFeatured,
-    p.LikeCount,
-    p.CreatedAt,
-    p.UpdatedAt
-  FROM dbo.Projects p
-  INNER JOIN dbo.Categories c ON p.CategoryId = c.Id
+    p.id AS "Id",
+    p.title AS "Title",
+    p.description AS "Description",
+    p.image_url AS "ImageUrl",
+    p.media_type AS "MediaType",
+    p.project_link AS "ProjectLink",
+    p.category_id AS "CategoryId",
+    c.name AS "CategoryName",
+    c.slug AS "CategorySlug",
+    p.event_year AS "EventYear",
+    p.event_date AS "EventDate",
+    p.location AS "Location",
+    p.is_showreel AS "IsShowreel",
+    p.is_featured AS "IsFeatured",
+    p.like_count AS "LikeCount",
+    p.created_at AS "CreatedAt",
+    p.updated_at AS "UpdatedAt"
+  FROM projects p
+  INNER JOIN categories c ON p.category_id = c.id
 `;
-
-function removeLocalUpload(imageUrl?: string | null): void {
-  if (!imageUrl || !imageUrl.startsWith('/uploads/')) return;
-  const filename = path.basename(imageUrl);
-  const fullPath = path.join(UPLOADS_DIR, filename);
-  if (fs.existsSync(fullPath)) {
-    fs.unlink(fullPath, (err) => {
-      if (err) console.warn('[Cleanup] Không thể xóa file cũ:', fullPath, err);
-    });
-  }
-}
 
 function getUploadedFile(req: Request): Express.Multer.File | undefined {
   if (req.file) return req.file;
@@ -73,15 +61,15 @@ function parseBooleanFlag(value: unknown): boolean {
 function parseDateAndYear(
   eventDate?: string,
   eventYear?: string
-): { parsedDate: Date | null; parsedYear: number | null } {
-  let parsedDate: Date | null = null;
+): { parsedDate: string | null; parsedYear: number | null } {
+  let parsedDate: string | null = null;
   let parsedYear: number | null =
     eventYear && !Number.isNaN(Number(eventYear)) ? Number(eventYear) : null;
 
   if (eventDate && eventDate.trim()) {
     const d = new Date(eventDate.trim());
     if (!Number.isNaN(d.getTime())) {
-      parsedDate = d;
+      parsedDate = d.toISOString().slice(0, 10);
       if (!parsedYear) {
         parsedYear = d.getUTCFullYear();
       }
@@ -104,37 +92,41 @@ export async function getProjects(
       search?: string;
     };
 
-    const pool = await getPool();
-    const request = pool.request();
     const conditions: string[] = [];
+    const params: unknown[] = [];
 
     if (categoryId && !Number.isNaN(Number(categoryId))) {
-      conditions.push('p.CategoryId = @CategoryId');
-      request.input('CategoryId', sql.Int, Number(categoryId));
+      params.push(Number(categoryId));
+      conditions.push(`p.category_id = $${params.length}`);
     }
 
     if (categorySlug && categorySlug.trim() && categorySlug !== 'all') {
-      conditions.push('c.Slug = @CategorySlug');
-      request.input('CategorySlug', sql.NVarChar(100), categorySlug.trim());
+      params.push(categorySlug.trim());
+      conditions.push(`c.slug = $${params.length}`);
     }
 
     if (year && !Number.isNaN(Number(year))) {
-      conditions.push('p.EventYear = @EventYear');
-      request.input('EventYear', sql.Int, Number(year));
+      params.push(Number(year));
+      conditions.push(`p.event_year = $${params.length}`);
     }
 
     if (search && search.trim()) {
-      conditions.push('(p.Title LIKE @Search OR p.Description LIKE @Search)');
-      request.input('Search', sql.NVarChar(250), `%${search.trim()}%`);
+      params.push(`%${search.trim()}%`);
+      conditions.push(
+        `(p.title ILIKE $${params.length} OR p.description ILIKE $${params.length})`
+      );
     }
 
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const result = await request.query<Project>(
+    const whereClause =
+      conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    const result = await query<Project>(
       `${PROJECT_SELECT_SQL} ${whereClause}
-       ORDER BY COALESCE(p.EventDate, CAST(p.CreatedAt AS DATE)) DESC, p.CreatedAt DESC, p.Id DESC`
+       ORDER BY COALESCE(p.event_date, p.created_at::date) DESC, p.created_at DESC, p.id DESC`,
+      params
     );
 
-    res.json(result.recordset);
+    res.json(result.rows);
   } catch (error) {
     next(error);
   }
@@ -151,13 +143,12 @@ export async function getProjectById(
       throw new AppError('ID dự án không hợp lệ.', 400);
     }
 
-    const pool = await getPool();
-    const result = await pool
-      .request()
-      .input('Id', sql.Int, id)
-      .query<Project>(`${PROJECT_SELECT_SQL} WHERE p.Id = @Id`);
+    const result = await query<Project>(
+      `${PROJECT_SELECT_SQL} WHERE p.id = $1`,
+      [id]
+    );
 
-    const project = result.recordset[0];
+    const project = result.rows[0];
     if (!project) {
       throw new AppError('Không tìm thấy dự án.', 404);
     }
@@ -174,6 +165,8 @@ export async function createProject(
   next: NextFunction
 ): Promise<void> {
   const uploadedFile = getUploadedFile(req);
+  let savedUploadUrl: string | undefined;
+
   try {
     const {
       title,
@@ -201,63 +194,60 @@ export async function createProject(
       isFeatured?: string | boolean;
     };
 
-    let savedUploadUrl: string | undefined;
-    if (uploadedFile) {
-      savedUploadUrl = await optimizeUploadedMedia(uploadedFile);
-    }
-    const resolvedImageUrl = savedUploadUrl || bodyImageUrl?.trim();
-
     if (!title || !title.trim()) {
-      if (savedUploadUrl) removeLocalUpload(savedUploadUrl);
       throw new AppError('Tiêu đề không được để trống.', 400);
     }
 
     const parsedCategoryId = Number(categoryId);
     if (!categoryId || Number.isNaN(parsedCategoryId)) {
-      if (savedUploadUrl) removeLocalUpload(savedUploadUrl);
       throw new AppError('Vui lòng chọn danh mục hợp lệ.', 400);
     }
 
+    if (uploadedFile) {
+      savedUploadUrl = await optimizeUploadedMedia(uploadedFile);
+    }
+
+    const resolvedImageUrl = savedUploadUrl || bodyImageUrl?.trim();
     if (!resolvedImageUrl) {
       throw new AppError('Vui lòng tải lên ảnh/video hoặc cung cấp URL.', 400);
     }
 
     const { parsedDate, parsedYear } = parseDateAndYear(eventDate, eventYear);
     const mediaType = resolveMediaType(uploadedFile, bodyMediaType, resolvedImageUrl);
-    const showreelBit = parseBooleanFlag(isShowreel) ? 1 : 0;
-    const featuredBit = parseBooleanFlag(isFeatured) ? 1 : 0;
+    const showreelBool = parseBooleanFlag(isShowreel);
+    const featuredBool = parseBooleanFlag(isFeatured);
 
-    const pool = await getPool();
-    const insertResult = await pool
-      .request()
-      .input('Title', sql.NVarChar(200), title.trim())
-      .input('Description', sql.NVarChar(sql.MAX), description?.trim() || null)
-      .input('ImageUrl', sql.NVarChar(500), resolvedImageUrl)
-      .input('MediaType', sql.NVarChar(10), mediaType)
-      .input('ProjectLink', sql.NVarChar(500), projectLink?.trim() || null)
-      .input('CategoryId', sql.Int, parsedCategoryId)
-      .input('EventYear', sql.Int, parsedYear)
-      .input('EventDate', sql.Date, parsedDate)
-      .input('Location', sql.NVarChar(200), location?.trim() || null)
-      .input('IsShowreel', sql.Bit, showreelBit)
-      .input('IsFeatured', sql.Bit, featuredBit)
-      .query<{ Id: number }>(
-        `INSERT INTO dbo.Projects
-          (Title, Description, ImageUrl, MediaType, ProjectLink, CategoryId, EventYear, EventDate, Location, IsShowreel, IsFeatured)
-         OUTPUT INSERTED.Id
-         VALUES
-          (@Title, @Description, @ImageUrl, @MediaType, @ProjectLink, @CategoryId, @EventYear, @EventDate, @Location, @IsShowreel, @IsFeatured)`
-      );
+    const insertResult = await query<{ id: number }>(
+      `INSERT INTO projects
+        (title, description, image_url, media_type, project_link, category_id, event_year, event_date, location, is_showreel, is_featured)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       RETURNING id`,
+      [
+        title.trim(),
+        description?.trim() || null,
+        resolvedImageUrl,
+        mediaType,
+        projectLink?.trim() || null,
+        parsedCategoryId,
+        parsedYear,
+        parsedDate,
+        location?.trim() || null,
+        showreelBool,
+        featuredBool,
+      ]
+    );
 
-    const newId = insertResult.recordset[0].Id;
-    const created = await pool
-      .request()
-      .input('Id', sql.Int, newId)
-      .query<Project>(`${PROJECT_SELECT_SQL} WHERE p.Id = @Id`);
+    const newId = insertResult.rows[0].id;
+    const created = await query<Project>(
+      `${PROJECT_SELECT_SQL} WHERE p.id = $1`,
+      [newId]
+    );
 
-    res.status(201).json(created.recordset[0]);
+    res.status(201).json(created.rows[0]);
   } catch (error) {
-    if (uploadedFile) removeLocalUpload(`/uploads/${uploadedFile.filename}`);
+    if (savedUploadUrl) {
+      await deleteFileFromStorage(savedUploadUrl);
+    }
     next(error);
   }
 }
@@ -268,6 +258,8 @@ export async function bulkCreateImages(
   next: NextFunction
 ): Promise<void> {
   const files = (req.files as Express.Multer.File[] | undefined) || [];
+  const uploadedUrls: string[] = [];
+
   try {
     if (files.length === 0) {
       throw new AppError('Vui lòng chọn ít nhất 1 ảnh để tải lên.', 400);
@@ -290,9 +282,8 @@ export async function bulkCreateImages(
     }
 
     const { parsedDate, parsedYear } = parseDateAndYear(eventDate, eventYear);
-    const featuredBit = parseBooleanFlag(isFeatured) ? 1 : 0;
+    const featuredBool = parseBooleanFlag(isFeatured);
     const baseTitle = title?.trim() || '';
-    const pool = await getPool();
     const createdProjects: Project[] = [];
 
     for (let i = 0; i < files.length; i++) {
@@ -304,34 +295,32 @@ export async function bulkCreateImages(
       const itemTitle = baseTitle || fallbackName || 'Khoảnh khắc';
 
       const imageUrl = await optimizeUploadedMedia(file);
+      uploadedUrls.push(imageUrl);
 
-      const insertResult = await pool
-        .request()
-        .input('Title', sql.NVarChar(200), itemTitle.slice(0, 200))
-        .input('Description', sql.NVarChar(sql.MAX), description?.trim() || null)
-        .input('ImageUrl', sql.NVarChar(500), imageUrl)
-        .input('MediaType', sql.NVarChar(10), 'image')
-        .input('CategoryId', sql.Int, parsedCategoryId)
-        .input('EventYear', sql.Int, parsedYear)
-        .input('EventDate', sql.Date, parsedDate)
-        .input('Location', sql.NVarChar(200), location?.trim() || null)
-        .input('IsShowreel', sql.Bit, 0)
-        .input('IsFeatured', sql.Bit, featuredBit)
-        .query<{ Id: number }>(
-          `INSERT INTO dbo.Projects
-            (Title, Description, ImageUrl, MediaType, ProjectLink, CategoryId, EventYear, EventDate, Location, IsShowreel, IsFeatured)
-           OUTPUT INSERTED.Id
-           VALUES
-            (@Title, @Description, @ImageUrl, @MediaType, NULL, @CategoryId, @EventYear, @EventDate, @Location, @IsShowreel, @IsFeatured)`
-        );
+      const insertResult = await query<{ id: number }>(
+        `INSERT INTO projects
+          (title, description, image_url, media_type, project_link, category_id, event_year, event_date, location, is_showreel, is_featured)
+         VALUES ($1, $2, $3, 'image', NULL, $4, $5, $6, $7, FALSE, $8)
+         RETURNING id`,
+        [
+          itemTitle.slice(0, 200),
+          description?.trim() || null,
+          imageUrl,
+          parsedCategoryId,
+          parsedYear,
+          parsedDate,
+          location?.trim() || null,
+          featuredBool,
+        ]
+      );
 
-      const created = await pool
-        .request()
-        .input('Id', sql.Int, insertResult.recordset[0].Id)
-        .query<Project>(`${PROJECT_SELECT_SQL} WHERE p.Id = @Id`);
+      const created = await query<Project>(
+        `${PROJECT_SELECT_SQL} WHERE p.id = $1`,
+        [insertResult.rows[0].id]
+      );
 
-      if (created.recordset[0]) {
-        createdProjects.push(created.recordset[0]);
+      if (created.rows[0]) {
+        createdProjects.push(created.rows[0]);
       }
     }
 
@@ -340,7 +329,7 @@ export async function bulkCreateImages(
       projects: createdProjects,
     });
   } catch (error) {
-    files.forEach((f) => removeLocalUpload(`/uploads/${f.filename}`));
+    await Promise.all(uploadedUrls.map((url) => deleteFileFromStorage(url)));
     next(error);
   }
 }
@@ -351,24 +340,25 @@ export async function updateProject(
   next: NextFunction
 ): Promise<void> {
   const uploadedFile = getUploadedFile(req);
+  let savedUploadUrl: string | undefined;
+
   try {
     const id = Number(req.params.id);
     if (Number.isNaN(id)) {
-      if (uploadedFile) removeLocalUpload(`/uploads/${uploadedFile.filename}`);
       throw new AppError('ID dự án không hợp lệ.', 400);
     }
 
-    const pool = await getPool();
-    const existingResult = await pool
-      .request()
-      .input('Id', sql.Int, id)
-      .query<Project>(
-        'SELECT Id, ImageUrl, MediaType FROM dbo.Projects WHERE Id = @Id'
-      );
+    const existingResult = await query<{
+      Id: number;
+      ImageUrl: string;
+      MediaType: 'image' | 'video';
+    }>(
+      'SELECT id AS "Id", image_url AS "ImageUrl", media_type AS "MediaType" FROM projects WHERE id = $1',
+      [id]
+    );
 
-    const existing = existingResult.recordset[0];
+    const existing = existingResult.rows[0];
     if (!existing) {
-      if (uploadedFile) removeLocalUpload(`/uploads/${uploadedFile.filename}`);
       throw new AppError('Không tìm thấy dự án để cập nhật.', 404);
     }
 
@@ -399,19 +389,19 @@ export async function updateProject(
     };
 
     if (!title || !title.trim()) {
-      if (uploadedFile) removeLocalUpload(`/uploads/${uploadedFile.filename}`);
       throw new AppError('Tiêu đề không được để trống.', 400);
     }
 
     const parsedCategoryId = Number(categoryId);
     if (!categoryId || Number.isNaN(parsedCategoryId)) {
-      if (uploadedFile) removeLocalUpload(`/uploads/${uploadedFile.filename}`);
       throw new AppError('Vui lòng chọn danh mục hợp lệ.', 400);
     }
 
-    const nextImageUrl = uploadedFile
-      ? await optimizeUploadedMedia(uploadedFile)
-      : bodyImageUrl?.trim() || existing.ImageUrl;
+    if (uploadedFile) {
+      savedUploadUrl = await optimizeUploadedMedia(uploadedFile);
+    }
+
+    const nextImageUrl = savedUploadUrl || bodyImageUrl?.trim() || existing.ImageUrl;
     const nextMediaType = uploadedFile
       ? resolveMediaType(uploadedFile)
       : bodyMediaType
@@ -421,52 +411,54 @@ export async function updateProject(
           : existing.MediaType;
 
     const { parsedDate, parsedYear } = parseDateAndYear(eventDate, eventYear);
-    const showreelBit = parseBooleanFlag(isShowreel) ? 1 : 0;
-    const featuredBit = parseBooleanFlag(isFeatured) ? 1 : 0;
+    const showreelBool = parseBooleanFlag(isShowreel);
+    const featuredBool = parseBooleanFlag(isFeatured);
 
-    await pool
-      .request()
-      .input('Id', sql.Int, id)
-      .input('Title', sql.NVarChar(200), title.trim())
-      .input('Description', sql.NVarChar(sql.MAX), description?.trim() || null)
-      .input('ImageUrl', sql.NVarChar(500), nextImageUrl)
-      .input('MediaType', sql.NVarChar(10), nextMediaType)
-      .input('ProjectLink', sql.NVarChar(500), projectLink?.trim() || null)
-      .input('CategoryId', sql.Int, parsedCategoryId)
-      .input('EventYear', sql.Int, parsedYear)
-      .input('EventDate', sql.Date, parsedDate)
-      .input('Location', sql.NVarChar(200), location?.trim() || null)
-      .input('IsShowreel', sql.Bit, showreelBit)
-      .input('IsFeatured', sql.Bit, featuredBit)
-      .query(
-        `UPDATE dbo.Projects
-         SET Title = @Title,
-             Description = @Description,
-             ImageUrl = @ImageUrl,
-             MediaType = @MediaType,
-             ProjectLink = @ProjectLink,
-             CategoryId = @CategoryId,
-             EventYear = @EventYear,
-             EventDate = @EventDate,
-             Location = @Location,
-             IsShowreel = @IsShowreel,
-             IsFeatured = @IsFeatured,
-             UpdatedAt = SYSUTCDATETIME()
-         WHERE Id = @Id`
-      );
+    await query(
+      `UPDATE projects
+       SET title = $1,
+           description = $2,
+           image_url = $3,
+           media_type = $4,
+           project_link = $5,
+           category_id = $6,
+           event_year = $7,
+           event_date = $8,
+           location = $9,
+           is_showreel = $10,
+           is_featured = $11,
+           updated_at = NOW()
+       WHERE id = $12`,
+      [
+        title.trim(),
+        description?.trim() || null,
+        nextImageUrl,
+        nextMediaType,
+        projectLink?.trim() || null,
+        parsedCategoryId,
+        parsedYear,
+        parsedDate,
+        location?.trim() || null,
+        showreelBool,
+        featuredBool,
+        id,
+      ]
+    );
 
     if (nextImageUrl !== existing.ImageUrl) {
-      removeLocalUpload(existing.ImageUrl);
+      await deleteFileFromStorage(existing.ImageUrl);
     }
 
-    const updated = await pool
-      .request()
-      .input('Id', sql.Int, id)
-      .query<Project>(`${PROJECT_SELECT_SQL} WHERE p.Id = @Id`);
+    const updated = await query<Project>(
+      `${PROJECT_SELECT_SQL} WHERE p.id = $1`,
+      [id]
+    );
 
-    res.json(updated.recordset[0]);
+    res.json(updated.rows[0]);
   } catch (error) {
-    if (uploadedFile) removeLocalUpload(`/uploads/${uploadedFile.filename}`);
+    if (savedUploadUrl) {
+      await deleteFileFromStorage(savedUploadUrl);
+    }
     next(error);
   }
 }
@@ -482,25 +474,19 @@ export async function deleteProject(
       throw new AppError('ID dự án không hợp lệ.', 400);
     }
 
-    const pool = await getPool();
-    const existingResult = await pool
-      .request()
-      .input('Id', sql.Int, id)
-      .query<{ Id: number; ImageUrl: string }>(
-        'SELECT Id, ImageUrl FROM dbo.Projects WHERE Id = @Id'
-      );
+    const existingResult = await query<{ Id: number; ImageUrl: string }>(
+      'SELECT id AS "Id", image_url AS "ImageUrl" FROM projects WHERE id = $1',
+      [id]
+    );
 
-    const existing = existingResult.recordset[0];
+    const existing = existingResult.rows[0];
     if (!existing) {
       throw new AppError('Không tìm thấy dự án để xóa.', 404);
     }
 
-    await pool
-      .request()
-      .input('Id', sql.Int, id)
-      .query('DELETE FROM dbo.Projects WHERE Id = @Id');
+    await query('DELETE FROM projects WHERE id = $1', [id]);
+    await deleteFileFromStorage(existing.ImageUrl);
 
-    removeLocalUpload(existing.ImageUrl);
     res.json({ message: 'Đã xóa dự án thành công.', id });
   } catch (error) {
     next(error);
@@ -518,23 +504,20 @@ export async function likeProject(
       throw new AppError('ID dự án không hợp lệ.', 400);
     }
 
-    const pool = await getPool();
-    const result = await pool
-      .request()
-      .input('Id', sql.Int, id)
-      .query<{ Id: number; LikeCount: number }>(
-        `UPDATE dbo.Projects
-         SET LikeCount = LikeCount + 1
-         OUTPUT INSERTED.Id, INSERTED.LikeCount
-         WHERE Id = @Id`
-      );
+    const result = await query<{ id: number; likeCount: number }>(
+      `UPDATE projects
+       SET like_count = like_count + 1
+       WHERE id = $1
+       RETURNING id, like_count AS "likeCount"`,
+      [id]
+    );
 
-    const updated = result.recordset[0];
+    const updated = result.rows[0];
     if (!updated) {
       throw new AppError('Không tìm thấy khoảnh khắc.', 404);
     }
 
-    res.json({ id: updated.Id, likeCount: updated.LikeCount });
+    res.json({ id: updated.id, likeCount: updated.likeCount });
   } catch (error) {
     next(error);
   }

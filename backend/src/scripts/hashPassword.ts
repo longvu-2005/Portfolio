@@ -10,9 +10,9 @@ async function main(): Promise<void> {
   console.log('========================================');
   console.log(`Plaintext : ${password}`);
   console.log(`Hash      : ${hash}`);
-  console.log('\n-- SQL Server UPDATE statement:');
+  console.log('\n-- PostgreSQL UPDATE statement:');
   console.log(
-    `UPDATE dbo.Users SET PasswordHash = N'${hash}' WHERE Username = N'admin';`
+    `UPDATE users SET password_hash = '${hash}' WHERE username = 'long';`
   );
   console.log('========================================\n');
 }

@@ -1,14 +1,11 @@
 import app from './app';
-import { closePool, getPool } from './config/db';
+import { closePool, testConnection } from './config/db';
 import { env } from './config/env';
 
 async function bootstrap(): Promise<void> {
   try {
-    await getPool();
-    const dbTarget = env.db.instanceName
-      ? `${env.db.server}\\${env.db.instanceName}`
-      : `${env.db.server}:${env.db.port ?? 1433}`;
-    console.log(`[DB] Connected to SQL Server (${dbTarget}/${env.db.database})`);
+    await testConnection();
+    console.log('[DB] Connected to Supabase PostgreSQL');
 
     const server = app.listen(env.port, () => {
       console.log(`[Server] Running at http://localhost:${env.port}`);

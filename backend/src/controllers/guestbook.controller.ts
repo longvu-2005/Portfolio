@@ -1,7 +1,17 @@
 import { NextFunction, Request, Response } from 'express';
-import { getPool, sql } from '../config/db';
+import { query } from '../config/db';
 import { AppError } from '../middlewares/error.middleware';
 import { GuestbookEntry } from '../types/models';
+
+const GUESTBOOK_SELECT_SQL = `
+  SELECT
+    id AS "Id",
+    author_name AS "AuthorName",
+    message AS "Message",
+    is_approved AS "IsApproved",
+    created_at AS "CreatedAt"
+  FROM guestbook_entries
+`;
 
 export async function getApprovedGuestbook(
   _req: Request,
@@ -9,16 +19,10 @@ export async function getApprovedGuestbook(
   next: NextFunction
 ): Promise<void> {
   try {
-    const pool = await getPool();
-    const result = await pool
-      .request()
-      .query<GuestbookEntry>(
-        `SELECT Id, AuthorName, Message, IsApproved, CreatedAt
-         FROM dbo.GuestbookEntries
-         WHERE IsApproved = 1
-         ORDER BY CreatedAt DESC, Id DESC`
-      );
-    res.json(result.recordset);
+    const result = await query<GuestbookEntry>(
+      `${GUESTBOOK_SELECT_SQL} WHERE is_approved = TRUE ORDER BY created_at DESC, id DESC`
+    );
+    res.json(result.rows);
   } catch (error) {
     next(error);
   }
@@ -46,18 +50,16 @@ export async function createGuestbookEntry(
       throw new AppError('Vui lòng nhập lời nhắn (tối đa 500 ký tự).', 400);
     }
 
-    const pool = await getPool();
-    const result = await pool
-      .request()
-      .input('AuthorName', sql.NVarChar(100), cleanName)
-      .input('Message', sql.NVarChar(500), cleanMsg)
-      .query<GuestbookEntry>(
-        `INSERT INTO dbo.GuestbookEntries (AuthorName, Message, IsApproved)
-         OUTPUT INSERTED.*
-         VALUES (@AuthorName, @Message, 0)`
-      );
+    const result = await query<GuestbookEntry>(
+      `INSERT INTO guestbook_entries (author_name, message, is_approved)
+       VALUES ($1, $2, FALSE)
+       RETURNING
+         id AS "Id", author_name AS "AuthorName", message AS "Message",
+         is_approved AS "IsApproved", created_at AS "CreatedAt"`,
+      [cleanName, cleanMsg]
+    );
 
-    res.status(201).json(result.recordset[0]);
+    res.status(201).json(result.rows[0]);
   } catch (error) {
     next(error);
   }
@@ -69,15 +71,10 @@ export async function getAllGuestbookAdmin(
   next: NextFunction
 ): Promise<void> {
   try {
-    const pool = await getPool();
-    const result = await pool
-      .request()
-      .query<GuestbookEntry>(
-        `SELECT Id, AuthorName, Message, IsApproved, CreatedAt
-         FROM dbo.GuestbookEntries
-         ORDER BY CreatedAt DESC, Id DESC`
-      );
-    res.json(result.recordset);
+    const result = await query<GuestbookEntry>(
+      `${GUESTBOOK_SELECT_SQL} ORDER BY created_at DESC, id DESC`
+    );
+    res.json(result.rows);
   } catch (error) {
     next(error);
   }
@@ -94,22 +91,21 @@ export async function toggleApproveGuestbook(
       throw new AppError('ID không hợp lệ.', 400);
     }
 
-    const pool = await getPool();
-    const result = await pool
-      .request()
-      .input('Id', sql.Int, id)
-      .query<GuestbookEntry>(
-        `UPDATE dbo.GuestbookEntries
-         SET IsApproved = CASE WHEN IsApproved = 1 THEN 0 ELSE 1 END
-         OUTPUT INSERTED.*
-         WHERE Id = @Id`
-      );
+    const result = await query<GuestbookEntry>(
+      `UPDATE guestbook_entries
+       SET is_approved = NOT is_approved
+       WHERE id = $1
+       RETURNING
+         id AS "Id", author_name AS "AuthorName", message AS "Message",
+         is_approved AS "IsApproved", created_at AS "CreatedAt"`,
+      [id]
+    );
 
-    if (!result.recordset[0]) {
+    if (!result.rows[0]) {
       throw new AppError('Không tìm thấy lời nhắn.', 404);
     }
 
-    res.json(result.recordset[0]);
+    res.json(result.rows[0]);
   } catch (error) {
     next(error);
   }
@@ -126,12 +122,7 @@ export async function deleteGuestbookEntry(
       throw new AppError('ID không hợp lệ.', 400);
     }
 
-    const pool = await getPool();
-    await pool
-      .request()
-      .input('Id', sql.Int, id)
-      .query('DELETE FROM dbo.GuestbookEntries WHERE Id = @Id');
-
+    await query('DELETE FROM guestbook_entries WHERE id = $1', [id]);
     res.json({ message: 'Đã xóa lời nhắn.', id });
   } catch (error) {
     next(error);

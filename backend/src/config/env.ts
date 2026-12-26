@@ -2,20 +2,24 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
+const rawOrigins = [
+  'http://localhost:5174',
+  process.env.FRONTEND_URL,
+  process.env.CLIENT_URL,
+  process.env.CORS_ORIGIN,
+]
+  .filter((v): v is string => Boolean(v && v.trim()))
+  .flatMap((v) => v.split(',').map((item) => item.trim()))
+  .filter(Boolean);
+
 export const env = {
   port: Number(process.env.PORT) || 5001,
   nodeEnv: process.env.NODE_ENV || 'development',
-  corsOrigin: process.env.CLIENT_URL || process.env.CORS_ORIGIN || 'http://localhost:5174',
-  db: {
-    server: process.env.DB_SERVER || 'localhost',
-    instanceName: process.env.DB_INSTANCE?.trim() || undefined,
-    port: process.env.DB_PORT ? Number(process.env.DB_PORT) : undefined,
-    database: process.env.DB_DATABASE || 'PortfolioGalleryDB',
-    user: process.env.DB_USER || 'sa',
-    password: process.env.DB_PASSWORD || '',
-    encrypt: process.env.DB_ENCRYPT === 'true',
-    trustServerCertificate: process.env.DB_TRUST_SERVER_CERTIFICATE !== 'false',
-  },
+  corsOrigins: Array.from(new Set(rawOrigins)),
+  databaseUrl: process.env.DATABASE_URL || '',
+  supabaseUrl: process.env.SUPABASE_URL || '',
+  supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
+  supabaseStorageBucket: process.env.SUPABASE_STORAGE_BUCKET || 'portfolio-media',
   jwt: {
     secret: process.env.JWT_SECRET || 'dev-only-secret-change-in-production',
     expiresIn: process.env.JWT_EXPIRES_IN || '7d',

@@ -1,9 +1,11 @@
-import fs from 'fs';
 import path from 'path';
 import { NextFunction, Request, Response } from 'express';
-import { getPool, sql } from '../config/db';
-import { CV_UPLOADS_DIR } from '../config/multer';
+import { query } from '../config/db';
 import { AppError } from '../middlewares/error.middleware';
+import {
+  deleteFileFromStorage,
+  uploadBufferToStorage,
+} from '../utils/supabaseStorage';
 
 export type SiteTheme =
   | 'violet'
@@ -107,36 +109,21 @@ export const DEFAULT_THEME_MUSIC: ThemeMusicMap = {
 };
 
 async function upsertSetting(key: string, value: string): Promise<void> {
-  const pool = await getPool();
-  await pool
-    .request()
-    .input('SettingKey', sql.NVarChar(100), key)
-    .input('SettingValue', sql.NVarChar(sql.MAX), value)
-    .query(
-      `IF EXISTS (SELECT 1 FROM dbo.SiteSettings WHERE SettingKey = @SettingKey)
-       BEGIN
-         UPDATE dbo.SiteSettings
-         SET SettingValue = @SettingValue,
-             UpdatedAt = SYSDATETIME()
-         WHERE SettingKey = @SettingKey;
-       END
-       ELSE
-       BEGIN
-         INSERT INTO dbo.SiteSettings (SettingKey, SettingValue)
-         VALUES (@SettingKey, @SettingValue);
-       END`
-    );
+  await query(
+    `INSERT INTO site_settings (setting_key, setting_value)
+     VALUES ($1, $2)
+     ON CONFLICT (setting_key)
+     DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = NOW()`,
+    [key, value]
+  );
 }
 
 async function getSettingValue(key: string): Promise<string | null> {
-  const pool = await getPool();
-  const result = await pool
-    .request()
-    .input('SettingKey', sql.NVarChar(100), key)
-    .query<{ SettingValue: string }>(
-      'SELECT SettingValue FROM dbo.SiteSettings WHERE SettingKey = @SettingKey'
-    );
-  return result.recordset[0]?.SettingValue ?? null;
+  const result = await query<{ setting_value: string }>(
+    'SELECT setting_value FROM site_settings WHERE setting_key = $1',
+    [key]
+  );
+  return result.rows[0]?.setting_value ?? null;
 }
 
 function mergeThemeMessages(raw: unknown): ThemeMessagesMap {
@@ -275,13 +262,23 @@ export async function uploadThemeMusicFile(
       throw new AppError('Vui lòng chọn file nhạc định dạng .mp3.', 400);
     }
 
-    const url = `/uploads/music/${req.file.filename}`;
-    const fileName = req.file.originalname || req.file.filename;
+    const ext = path.extname(req.file.originalname).toLowerCase() || '.mp3';
+    const baseName = path
+      .basename(req.file.originalname, ext)
+      .replace(/[^a-zA-Z0-9_-]/g, '-')
+      .slice(0, 40);
+    const filename = `${baseName || 'track'}-${Date.now()}${ext}`;
+
+    const url = await uploadBufferToStorage(
+      req.file.buffer,
+      'music',
+      filename,
+      req.file.mimetype || 'audio/mpeg'
+    );
+
+    const fileName = req.file.originalname || filename;
     res.json({ url, fileName });
   } catch (error) {
-    if (req.file && fs.existsSync(req.file.path)) {
-      fs.unlink(req.file.path, () => {});
-    }
     next(error);
   }
 }
@@ -348,31 +345,42 @@ export async function uploadCv(
   res: Response,
   next: NextFunction
 ): Promise<void> {
+  let uploadedUrl: string | undefined;
   try {
     if (!req.file) {
       throw new AppError('Vui lòng chọn file CV định dạng PDF.', 400);
     }
 
     const previousUrl = await getSettingValue('cvFileUrl');
-    const nextUrl = `/uploads/cv/${req.file.filename}`;
+    const ext = path.extname(req.file.originalname).toLowerCase() || '.pdf';
+    const baseName = path
+      .basename(req.file.originalname, ext)
+      .replace(/[^a-zA-Z0-9_-]/g, '-')
+      .slice(0, 40);
+    const filename = `${baseName || 'cv'}-${Date.now()}${ext}`;
+
+    uploadedUrl = await uploadBufferToStorage(
+      req.file.buffer,
+      'cv',
+      filename,
+      'application/pdf'
+    );
+
     const originalName = req.file.originalname || 'CV.pdf';
 
     await Promise.all([
-      upsertSetting('cvFileUrl', nextUrl),
+      upsertSetting('cvFileUrl', uploadedUrl),
       upsertSetting('cvFileName', originalName),
     ]);
 
-    if (previousUrl && previousUrl.startsWith('/uploads/cv/')) {
-      const oldPath = path.join(CV_UPLOADS_DIR, path.basename(previousUrl));
-      if (oldPath !== req.file.path && fs.existsSync(oldPath)) {
-        fs.unlink(oldPath, () => {});
-      }
+    if (previousUrl && previousUrl !== uploadedUrl) {
+      await deleteFileFromStorage(previousUrl);
     }
 
-    res.json({ url: nextUrl, fileName: originalName });
+    res.json({ url: uploadedUrl, fileName: originalName });
   } catch (error) {
-    if (req.file && fs.existsSync(req.file.path)) {
-      fs.unlink(req.file.path, () => {});
+    if (uploadedUrl) {
+      await deleteFileFromStorage(uploadedUrl);
     }
     next(error);
   }

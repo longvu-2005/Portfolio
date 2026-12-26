@@ -1,7 +1,21 @@
 import { NextFunction, Request, Response } from 'express';
-import { getPool, sql } from '../config/db';
+import { query } from '../config/db';
 import { AppError } from '../middlewares/error.middleware';
 import { TimelineItem } from '../types/models';
+
+const TIMELINE_SELECT_SQL = `
+  SELECT
+    id AS "Id",
+    period AS "Period",
+    title AS "Title",
+    organization AS "Organization",
+    description AS "Description",
+    skills AS "Skills",
+    item_type AS "ItemType",
+    display_order AS "DisplayOrder",
+    created_at AS "CreatedAt"
+  FROM timeline_items
+`;
 
 export async function getTimeline(
   _req: Request,
@@ -9,15 +23,10 @@ export async function getTimeline(
   next: NextFunction
 ): Promise<void> {
   try {
-    const pool = await getPool();
-    const result = await pool
-      .request()
-      .query<TimelineItem>(
-        `SELECT Id, Period, Title, Organization, Description, Skills, ItemType, DisplayOrder, CreatedAt
-         FROM dbo.TimelineItems
-         ORDER BY DisplayOrder ASC, Id DESC`
-      );
-    res.json(result.recordset);
+    const result = await query<TimelineItem>(
+      `${TIMELINE_SELECT_SQL} ORDER BY display_order ASC, id DESC`
+    );
+    res.json(result.rows);
   } catch (error) {
     next(error);
   }
@@ -44,24 +53,27 @@ export async function createTimelineItem(
       throw new AppError('Vui lòng nhập Thời gian, Tiêu đề và Tổ chức/Trường.', 400);
     }
 
-    const pool = await getPool();
-    const result = await pool
-      .request()
-      .input('Period', sql.NVarChar(100), period.trim())
-      .input('Title', sql.NVarChar(200), title.trim())
-      .input('Organization', sql.NVarChar(200), organization.trim())
-      .input('Description', sql.NVarChar(sql.MAX), description?.trim() || null)
-      .input('Skills', sql.NVarChar(500), skills?.trim() || null)
-      .input('ItemType', sql.NVarChar(50), itemType?.trim() || 'education')
-      .input('DisplayOrder', sql.Int, Number(displayOrder) || 0)
-      .query<TimelineItem>(
-        `INSERT INTO dbo.TimelineItems
-          (Period, Title, Organization, Description, Skills, ItemType, DisplayOrder)
-         OUTPUT INSERTED.*
-         VALUES (@Period, @Title, @Organization, @Description, @Skills, @ItemType, @DisplayOrder)`
-      );
+    const result = await query<TimelineItem>(
+      `INSERT INTO timeline_items
+        (period, title, organization, description, skills, item_type, display_order)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING
+         id AS "Id", period AS "Period", title AS "Title",
+         organization AS "Organization", description AS "Description",
+         skills AS "Skills", item_type AS "ItemType",
+         display_order AS "DisplayOrder", created_at AS "CreatedAt"`,
+      [
+        period.trim(),
+        title.trim(),
+        organization.trim(),
+        description?.trim() || null,
+        skills?.trim() || null,
+        itemType?.trim() || 'education',
+        Number(displayOrder) || 0,
+      ]
+    );
 
-    res.status(201).json(result.recordset[0]);
+    res.status(201).json(result.rows[0]);
   } catch (error) {
     next(error);
   }
@@ -93,35 +105,38 @@ export async function updateTimelineItem(
       throw new AppError('Vui lòng nhập Thời gian, Tiêu đề và Tổ chức/Trường.', 400);
     }
 
-    const pool = await getPool();
-    const result = await pool
-      .request()
-      .input('Id', sql.Int, id)
-      .input('Period', sql.NVarChar(100), period.trim())
-      .input('Title', sql.NVarChar(200), title.trim())
-      .input('Organization', sql.NVarChar(200), organization.trim())
-      .input('Description', sql.NVarChar(sql.MAX), description?.trim() || null)
-      .input('Skills', sql.NVarChar(500), skills?.trim() || null)
-      .input('ItemType', sql.NVarChar(50), itemType?.trim() || 'education')
-      .input('DisplayOrder', sql.Int, Number(displayOrder) || 0)
-      .query<TimelineItem>(
-        `UPDATE dbo.TimelineItems
-         SET Period = @Period,
-             Title = @Title,
-             Organization = @Organization,
-             Description = @Description,
-             Skills = @Skills,
-             ItemType = @ItemType,
-             DisplayOrder = @DisplayOrder
-         OUTPUT INSERTED.*
-         WHERE Id = @Id`
-      );
+    const result = await query<TimelineItem>(
+      `UPDATE timeline_items
+       SET period = $1,
+           title = $2,
+           organization = $3,
+           description = $4,
+           skills = $5,
+           item_type = $6,
+           display_order = $7
+       WHERE id = $8
+       RETURNING
+         id AS "Id", period AS "Period", title AS "Title",
+         organization AS "Organization", description AS "Description",
+         skills AS "Skills", item_type AS "ItemType",
+         display_order AS "DisplayOrder", created_at AS "CreatedAt"`,
+      [
+        period.trim(),
+        title.trim(),
+        organization.trim(),
+        description?.trim() || null,
+        skills?.trim() || null,
+        itemType?.trim() || 'education',
+        Number(displayOrder) || 0,
+        id,
+      ]
+    );
 
-    if (!result.recordset[0]) {
+    if (!result.rows[0]) {
       throw new AppError('Không tìm thấy mốc thời gian.', 404);
     }
 
-    res.json(result.recordset[0]);
+    res.json(result.rows[0]);
   } catch (error) {
     next(error);
   }
@@ -138,12 +153,7 @@ export async function deleteTimelineItem(
       throw new AppError('ID không hợp lệ.', 400);
     }
 
-    const pool = await getPool();
-    await pool
-      .request()
-      .input('Id', sql.Int, id)
-      .query('DELETE FROM dbo.TimelineItems WHERE Id = @Id');
-
+    await query('DELETE FROM timeline_items WHERE id = $1', [id]);
     res.json({ message: 'Đã xóa mốc Timeline.', id });
   } catch (error) {
     next(error);

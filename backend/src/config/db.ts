@@ -1,42 +1,24 @@
-import sql, { config as SqlConfig, ConnectionPool } from 'mssql';
+import { Pool, QueryResult, QueryResultRow } from 'pg';
 import { env } from './env';
 
-const sqlConfig: SqlConfig = {
-  server: env.db.server,
-  ...(env.db.port && !env.db.instanceName ? { port: env.db.port } : {}),
-  database: env.db.database,
-  user: env.db.user,
-  password: env.db.password,
-  options: {
-    encrypt: env.db.encrypt,
-    trustServerCertificate: env.db.trustServerCertificate,
-    ...(env.db.instanceName ? { instanceName: env.db.instanceName } : {}),
-  },
-  pool: {
-    max: 10,
-    min: 0,
-    idleTimeoutMillis: 30000,
-  },
-};
+export const pool = new Pool({
+  connectionString: env.databaseUrl,
+  ssl: env.databaseUrl ? { rejectUnauthorized: false } : undefined,
+  max: 10,
+  idleTimeoutMillis: 30000,
+});
 
-let pool: ConnectionPool | null = null;
+export async function query<T extends QueryResultRow = QueryResultRow>(
+  text: string,
+  params?: unknown[]
+): Promise<QueryResult<T>> {
+  return pool.query<T>(text, params);
+}
 
-/**
- * Returns a shared SQL Server ConnectionPool instance.
- */
-export async function getPool(): Promise<ConnectionPool> {
-  if (pool && pool.connected) {
-    return pool;
-  }
-  pool = await new sql.ConnectionPool(sqlConfig).connect();
-  return pool;
+export async function testConnection(): Promise<void> {
+  await pool.query('SELECT 1');
 }
 
 export async function closePool(): Promise<void> {
-  if (pool) {
-    await pool.close();
-    pool = null;
-  }
+  await pool.end();
 }
-
-export { sql };

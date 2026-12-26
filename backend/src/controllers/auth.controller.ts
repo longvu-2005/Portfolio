@@ -1,6 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import { getPool, sql } from '../config/db';
+import { query } from '../config/db';
 import { AppError } from '../middlewares/error.middleware';
 import { User } from '../types/models';
 import { signToken } from '../utils/jwt';
@@ -20,15 +20,15 @@ export async function login(
       throw new AppError('Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.', 400);
     }
 
-    const pool = await getPool();
-    const result = await pool
-      .request()
-      .input('Username', sql.NVarChar(50), username.trim())
-      .query<User>(
-        'SELECT Id, Username, PasswordHash, FullName, CreatedAt FROM dbo.Users WHERE Username = @Username'
-      );
+    const result = await query<User>(
+      `SELECT id AS "Id", username AS "Username", password_hash AS "PasswordHash",
+              full_name AS "FullName", created_at AS "CreatedAt"
+       FROM users
+       WHERE username = $1`,
+      [username.trim()]
+    );
 
-    const user = result.recordset[0];
+    const user = result.rows[0];
     if (!user) {
       throw new AppError('Tên đăng nhập hoặc mật khẩu không chính xác.', 401);
     }
@@ -67,13 +67,12 @@ export async function listUsers(
   next: NextFunction
 ): Promise<void> {
   try {
-    const pool = await getPool();
-    const result = await pool
-      .request()
-      .query<Omit<User, 'PasswordHash'>>(
-        'SELECT Id, Username, FullName, CreatedAt FROM dbo.Users ORDER BY Id ASC'
-      );
-    res.json(result.recordset);
+    const result = await query<Omit<User, 'PasswordHash'>>(
+      `SELECT id AS "Id", username AS "Username", full_name AS "FullName", created_at AS "CreatedAt"
+       FROM users
+       ORDER BY id ASC`
+    );
+    res.json(result.rows);
   } catch (error) {
     next(error);
   }
@@ -102,29 +101,24 @@ export async function createUser(
       throw new AppError('Mật khẩu phải có ít nhất 6 ký tự.', 400);
     }
 
-    const pool = await getPool();
-    const existing = await pool
-      .request()
-      .input('Username', sql.NVarChar(50), cleanUsername)
-      .query<{ Id: number }>('SELECT Id FROM dbo.Users WHERE Username = @Username');
+    const existing = await query<{ id: number }>(
+      'SELECT id FROM users WHERE username = $1',
+      [cleanUsername]
+    );
 
-    if (existing.recordset.length > 0) {
+    if (existing.rows.length > 0) {
       throw new AppError('Tên đăng nhập đã tồn tại.', 409);
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
-    const inserted = await pool
-      .request()
-      .input('Username', sql.NVarChar(50), cleanUsername)
-      .input('PasswordHash', sql.NVarChar(255), passwordHash)
-      .input('FullName', sql.NVarChar(100), cleanFullName)
-      .query<Omit<User, 'PasswordHash'>>(
-        `INSERT INTO dbo.Users (Username, PasswordHash, FullName)
-         OUTPUT INSERTED.Id, INSERTED.Username, INSERTED.FullName, INSERTED.CreatedAt
-         VALUES (@Username, @PasswordHash, @FullName)`
-      );
+    const inserted = await query<Omit<User, 'PasswordHash'>>(
+      `INSERT INTO users (username, password_hash, full_name)
+       VALUES ($1, $2, $3)
+       RETURNING id AS "Id", username AS "Username", full_name AS "FullName", created_at AS "CreatedAt"`,
+      [cleanUsername, passwordHash, cleanFullName]
+    );
 
-    res.status(201).json(inserted.recordset[0]);
+    res.status(201).json(inserted.rows[0]);
   } catch (error) {
     next(error);
   }
@@ -153,13 +147,12 @@ export async function changePassword(
       throw new AppError('Mật khẩu mới phải có ít nhất 6 ký tự.', 400);
     }
 
-    const pool = await getPool();
-    const result = await pool
-      .request()
-      .input('Id', sql.Int, req.user.userId)
-      .query<User>('SELECT Id, PasswordHash FROM dbo.Users WHERE Id = @Id');
+    const result = await query<{ Id: number; PasswordHash: string }>(
+      'SELECT id AS "Id", password_hash AS "PasswordHash" FROM users WHERE id = $1',
+      [req.user.userId]
+    );
 
-    const user = result.recordset[0];
+    const user = result.rows[0];
     if (!user) {
       throw new AppError('Không tìm thấy tài khoản.', 404);
     }
@@ -170,11 +163,10 @@ export async function changePassword(
     }
 
     const nextHash = await bcrypt.hash(newPassword, 10);
-    await pool
-      .request()
-      .input('Id', sql.Int, req.user.userId)
-      .input('PasswordHash', sql.NVarChar(255), nextHash)
-      .query('UPDATE dbo.Users SET PasswordHash = @PasswordHash WHERE Id = @Id');
+    await query('UPDATE users SET password_hash = $1 WHERE id = $2', [
+      nextHash,
+      req.user.userId,
+    ]);
 
     res.json({ message: 'Đổi mật khẩu thành công.' });
   } catch (error) {

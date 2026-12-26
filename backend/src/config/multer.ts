@@ -1,23 +1,6 @@
-import fs from 'fs';
 import path from 'path';
 import multer, { FileFilterCallback } from 'multer';
 import { Request } from 'express';
-
-export const UPLOADS_DIR = path.resolve(__dirname, '../../uploads');
-export const CV_UPLOADS_DIR = path.resolve(__dirname, '../../uploads/cv');
-export const MUSIC_UPLOADS_DIR = path.resolve(__dirname, '../../uploads/music');
-
-if (!fs.existsSync(UPLOADS_DIR)) {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-}
-
-if (!fs.existsSync(CV_UPLOADS_DIR)) {
-  fs.mkdirSync(CV_UPLOADS_DIR, { recursive: true });
-}
-
-if (!fs.existsSync(MUSIC_UPLOADS_DIR)) {
-  fs.mkdirSync(MUSIC_UPLOADS_DIR, { recursive: true });
-}
 
 const IMAGE_MIME_TYPES = new Set([
   'image/jpeg',
@@ -27,33 +10,20 @@ const IMAGE_MIME_TYPES = new Set([
   'image/gif',
 ]);
 
-const ALLOWED_MIME_TYPES = new Set([
+const ALLOWED_MEDIA_MIME_TYPES = new Set([
   ...IMAGE_MIME_TYPES,
   'video/mp4',
   'video/webm',
 ]);
 
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, UPLOADS_DIR);
-  },
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    const baseName = path
-      .basename(file.originalname, ext)
-      .replace(/[^a-zA-Z0-9_-]/g, '-')
-      .slice(0, 40);
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e6)}`;
-    cb(null, `${baseName || 'media'}-${uniqueSuffix}${ext}`);
-  },
-});
+const memoryStorage = multer.memoryStorage();
 
 const mediaFileFilter = (
   _req: Request,
   file: Express.Multer.File,
   cb: FileFilterCallback
 ) => {
-  if (ALLOWED_MIME_TYPES.has(file.mimetype)) {
+  if (ALLOWED_MEDIA_MIME_TYPES.has(file.mimetype)) {
     cb(null, true);
   } else {
     cb(
@@ -77,7 +47,7 @@ const imageOnlyFilter = (
 };
 
 export const uploadMedia = multer({
-  storage,
+  storage: memoryStorage,
   fileFilter: mediaFileFilter,
   limits: {
     fileSize: 50 * 1024 * 1024, // 50 MB
@@ -85,29 +55,15 @@ export const uploadMedia = multer({
 });
 
 export const uploadImages = multer({
-  storage,
+  storage: memoryStorage,
   fileFilter: imageOnlyFilter,
   limits: {
     fileSize: 15 * 1024 * 1024, // 15 MB per image
   },
 });
 
-const cvStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, CV_UPLOADS_DIR);
-  },
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase() || '.pdf';
-    const baseName = path
-      .basename(file.originalname, ext)
-      .replace(/[^a-zA-Z0-9_-]/g, '-')
-      .slice(0, 40);
-    cb(null, `${baseName || 'cv'}-${Date.now()}${ext}`);
-  },
-});
-
 export const uploadCvPdf = multer({
-  storage: cvStorage,
+  storage: memoryStorage,
   fileFilter: (_req, file, cb) => {
     if (file.mimetype === 'application/pdf') {
       cb(null, true);
@@ -120,22 +76,8 @@ export const uploadCvPdf = multer({
   },
 });
 
-const musicStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    cb(null, MUSIC_UPLOADS_DIR);
-  },
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase() || '.mp3';
-    const baseName = path
-      .basename(file.originalname, ext)
-      .replace(/[^a-zA-Z0-9_-]/g, '-')
-      .slice(0, 40);
-    cb(null, `${baseName || 'track'}-${Date.now()}${ext}`);
-  },
-});
-
 export const uploadMusicMp3 = multer({
-  storage: musicStorage,
+  storage: memoryStorage,
   fileFilter: (_req, file, cb) => {
     const isMp3Mime =
       file.mimetype === 'audio/mpeg' || file.mimetype === 'audio/mp3';

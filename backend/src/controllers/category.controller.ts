@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
-import { getPool, sql } from '../config/db';
+import { query } from '../config/db';
 import { AppError } from '../middlewares/error.middleware';
 import { Category } from '../types/models';
 
@@ -9,11 +9,10 @@ export async function getCategories(
   next: NextFunction
 ): Promise<void> {
   try {
-    const pool = await getPool();
-    const result = await pool
-      .request()
-      .query<Category>('SELECT Id, Name, Slug FROM dbo.Categories ORDER BY Id ASC');
-    res.json(result.recordset);
+    const result = await query<Category>(
+      'SELECT id AS "Id", name AS "Name", slug AS "Slug" FROM categories ORDER BY id ASC'
+    );
+    res.json(result.rows);
   } catch (error) {
     next(error);
   }
@@ -38,18 +37,14 @@ export async function createCategory(
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '');
 
-    const pool = await getPool();
-    const result = await pool
-      .request()
-      .input('Name', sql.NVarChar(100), name.trim())
-      .input('Slug', sql.NVarChar(100), normalizedSlug)
-      .query<Category>(
-        `INSERT INTO dbo.Categories (Name, Slug)
-         OUTPUT INSERTED.Id, INSERTED.Name, INSERTED.Slug
-         VALUES (@Name, @Slug)`
-      );
+    const result = await query<Category>(
+      `INSERT INTO categories (name, slug)
+       VALUES ($1, $2)
+       RETURNING id AS "Id", name AS "Name", slug AS "Slug"`,
+      [name.trim(), normalizedSlug]
+    );
 
-    res.status(201).json(result.recordset[0]);
+    res.status(201).json(result.rows[0]);
   } catch (error) {
     next(error);
   }
