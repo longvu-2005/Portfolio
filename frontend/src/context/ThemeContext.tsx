@@ -51,12 +51,15 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     Promise.all([
       settingsApi.getTheme().catch(() => null),
       settingsApi.getThemeMessages().catch(() => null),
-    ]).then(([themeRes, msgRes]) => {
+      settingsApi.getThemeMusic().catch(() => null),
+    ]).then(([themeRes, msgRes, musicRes]) => {
       if (themeRes && VALID_THEMES.has(themeRes.theme)) {
         setThemeState(themeRes.theme);
         document.documentElement.setAttribute('data-theme', themeRes.theme);
       }
-      if (themeRes?.themeMusic) {
+      if (musicRes?.themeMusic) {
+        setThemeMusic({ ...DEFAULT_THEME_MUSIC, ...musicRes.themeMusic });
+      } else if (themeRes?.themeMusic) {
         setThemeMusic({ ...DEFAULT_THEME_MUSIC, ...themeRes.themeMusic });
       }
       if (msgRes?.messages) {

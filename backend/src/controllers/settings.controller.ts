@@ -233,6 +233,31 @@ export async function updateTheme(
   }
 }
 
+export async function getThemeMusic(
+  _req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const rawJson = await getSettingValue('themeMusic');
+    if (!rawJson) {
+      res.json({ themeMusic: {} });
+      return;
+    }
+
+    let parsed: unknown = {};
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch {
+      parsed = {};
+    }
+
+    res.json({ themeMusic: parsed && typeof parsed === 'object' ? parsed : {} });
+  } catch (error) {
+    next(error);
+  }
+}
+
 export async function updateThemeMusic(
   req: Request,
   res: Response,

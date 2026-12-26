@@ -4,6 +4,7 @@ import {
   getCvInfo,
   getTheme,
   getThemeMessages,
+  getThemeMusic,
   updateTheme,
   updateThemeMessages,
   updateThemeMusic,
@@ -16,6 +17,7 @@ const router = Router();
 
 router.get('/theme', getTheme);
 router.put('/theme', requireAuth, updateTheme);
+router.get('/theme-music', getThemeMusic);
 router.put('/theme-music', requireAuth, updateThemeMusic);
 router.post(
   '/theme-music/upload',

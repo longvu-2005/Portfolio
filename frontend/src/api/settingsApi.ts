@@ -112,6 +112,13 @@ export const settingsApi = {
     return data;
   },
 
+  async getThemeMusic(): Promise<{ themeMusic: Partial<ThemeMusicMap> }> {
+    const { data } = await axiosClient.get<{
+      themeMusic: Partial<ThemeMusicMap>;
+    }>('/settings/theme-music');
+    return data;
+  },
+
   async updateThemeMusic(
     themeMusic: ThemeMusicMap
   ): Promise<{ themeMusic: ThemeMusicMap }> {
