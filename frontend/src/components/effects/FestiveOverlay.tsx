@@ -89,7 +89,7 @@ export const FestiveOverlay: React.FC = () => {
 
       {/* Custom Greeting Badge */}
       {currentConfig?.enabled && bannerVisible && (
-        <div className="fixed bottom-4 left-4 right-4 z-50 flex flex-wrap items-end justify-between gap-3 sm:left-auto sm:right-5 sm:max-w-md">
+        <div className="fixed bottom-4 left-4 right-4 z-[100] flex flex-wrap items-end justify-between gap-3 sm:left-auto sm:right-5 sm:max-w-md">
           <div className="cosmic-glass flex w-full items-start justify-between gap-3 rounded-2xl px-4 py-3 shadow-2xl">
             <div className="min-w-0">
               <p className="m-0 text-xs font-bold text-[var(--accent-2)]">
@@ -128,6 +128,7 @@ export const FestiveOverlay: React.FC = () => {
           onCancel={() => setWishOpen(false)}
           footer={null}
           centered
+          zIndex={1100}
           width={440}
           title={
             <span className="text-base font-bold text-[var(--accent-2)]">

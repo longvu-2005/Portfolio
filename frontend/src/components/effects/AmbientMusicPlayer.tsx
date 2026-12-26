@@ -3,6 +3,13 @@ import { CustomerServiceOutlined, PauseOutlined, SoundOutlined } from '@ant-desi
 import { resolveImageUrl } from '../../api/axiosClient';
 import { useTheme } from '../../context/ThemeContext';
 
+const INTERACTION_EVENTS: Array<keyof WindowEventMap> = [
+  'click',
+  'touchstart',
+  'pointerdown',
+  'keydown',
+];
+
 export const AmbientMusicPlayer: React.FC = () => {
   const { theme, themeMusic } = useTheme();
   const currentTrack = themeMusic[theme];
@@ -10,16 +17,67 @@ export const AmbientMusicPlayer: React.FC = () => {
     Boolean(currentTrack?.enabled) && Boolean(currentTrack?.url?.trim());
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const userMutedRef = useRef(false);
   const [isPlaying, setIsPlaying] = useState(false);
 
-  // Strictly OFF by default and reset whenever theme or track changes
+  const trackUrl = hasActiveTrack ? resolveImageUrl(currentTrack.url) : '';
+
   useEffect(() => {
+    const audio = audioRef.current;
+    userMutedRef.current = false;
     setIsPlaying(false);
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.currentTime = 0;
+
+    if (!hasActiveTrack || !trackUrl || !audio) {
+      if (audio) {
+        audio.pause();
+        audio.currentTime = 0;
+      }
+      return;
     }
-  }, [theme, currentTrack?.url, currentTrack?.enabled]);
+
+    audio.load();
+
+    const cleanupListeners = () => {
+      INTERACTION_EVENTS.forEach((evt) => {
+        window.removeEventListener(evt, handleFirstInteraction, true);
+      });
+    };
+
+    const tryPlay = () => {
+      if (userMutedRef.current) return;
+      audio
+        .play()
+        .then(() => {
+          cleanupListeners();
+        })
+        .catch(() => {
+          // Browser blocked autoplay before user gesture; wait for first interaction
+        });
+    };
+
+    const handleFirstInteraction = () => {
+      cleanupListeners();
+      if (!userMutedRef.current && audio.paused) {
+        audio.play().catch(() => {});
+      }
+    };
+
+    // Attempt immediate autoplay
+    tryPlay();
+
+    // Register one-time listeners on first user gesture anywhere
+    INTERACTION_EVENTS.forEach((evt) => {
+      window.addEventListener(evt, handleFirstInteraction, {
+        once: true,
+        capture: true,
+      });
+    });
+
+    return () => {
+      cleanupListeners();
+      audio.pause();
+    };
+  }, [theme, trackUrl, hasActiveTrack]);
 
   if (!hasActiveTrack) return null;
 
@@ -27,26 +85,28 @@ export const AmbientMusicPlayer: React.FC = () => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    if (isPlaying) {
+    if (!audio.paused) {
+      userMutedRef.current = true;
       audio.pause();
-      setIsPlaying(false);
     } else {
+      userMutedRef.current = false;
       try {
         await audio.play();
-        setIsPlaying(true);
       } catch {
-        setIsPlaying(false);
+        // Ignore playback rejection
       }
     }
   };
 
   return (
-    <div className="fixed bottom-4 left-4 z-50">
+    <div className="fixed bottom-4 left-4 z-40">
       <audio
         ref={audioRef}
-        src={resolveImageUrl(currentTrack.url)}
+        src={trackUrl}
         loop
-        preload="none"
+        preload="auto"
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
       />
 
       <button
