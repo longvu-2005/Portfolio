@@ -11,10 +11,28 @@ import timelineRoutes from './routes/timeline.routes';
 
 const app = express();
 
+const normalizeOrigin = (url?: string) => url?.trim().replace(/\/+$/, '');
+
+const allowedOrigins = Array.from(
+  new Set(
+    [
+      ...env.corsOrigins,
+      'http://localhost:5174',
+      'http://localhost:5173',
+      'https://portfolio-long-vu-proo.vercel.app',
+      process.env.FRONTEND_URL,
+      process.env.CLIENT_URL,
+      process.env.CORS_ORIGIN,
+    ]
+      .map(normalizeOrigin)
+      .filter(Boolean) as string[]
+  )
+);
+
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || env.corsOrigins.includes(origin)) {
+      if (!origin || allowedOrigins.includes(normalizeOrigin(origin)!)) {
         callback(null, true);
       } else {
         callback(new Error(`Origin ${origin} not allowed by CORS`));
@@ -23,6 +41,8 @@ app.use(
     credentials: true,
   })
 );
+app.options('*', cors());
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
