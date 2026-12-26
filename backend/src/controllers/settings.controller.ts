@@ -25,6 +25,7 @@ export interface ThemeMessageConfig {
 export type ThemeMessagesMap = Record<SiteTheme, ThemeMessageConfig>;
 
 export interface ThemeMusicConfig {
+  enabled: boolean;
   url: string;
   title: string;
 }
@@ -96,13 +97,13 @@ export const DEFAULT_THEME_MESSAGES: ThemeMessagesMap = {
 };
 
 export const DEFAULT_THEME_MUSIC: ThemeMusicMap = {
-  violet: { url: '', title: '' },
-  crimson: { url: '', title: '' },
-  emerald: { url: '', title: '' },
-  amber: { url: '', title: '' },
-  ocean: { url: '', title: '' },
-  newyear: { url: '', title: '' },
-  tet: { url: '', title: '' },
+  violet: { enabled: false, url: '', title: '' },
+  crimson: { enabled: false, url: '', title: '' },
+  emerald: { enabled: false, url: '', title: '' },
+  amber: { enabled: false, url: '', title: '' },
+  ocean: { enabled: false, url: '', title: '' },
+  newyear: { enabled: false, url: '', title: '' },
+  tet: { enabled: false, url: '', title: '' },
 };
 
 async function upsertSetting(key: string, value: string): Promise<void> {
@@ -181,8 +182,11 @@ function mergeThemeMusic(raw: unknown): ThemeMusicMap {
   for (const key of VALID_THEMES) {
     const item = input[key];
     if (item && typeof item === 'object') {
+      const cleanUrl = typeof item.url === 'string' ? item.url.trim() : '';
       result[key] = {
-        url: typeof item.url === 'string' ? item.url.trim() : '',
+        enabled:
+          typeof item.enabled === 'boolean' ? item.enabled : Boolean(cleanUrl),
+        url: cleanUrl,
         title: typeof item.title === 'string' ? item.title.trim() : '',
       };
     }
@@ -257,6 +261,27 @@ export async function updateThemeMusic(
     await upsertSetting('themeMusic', JSON.stringify(merged));
     res.json({ themeMusic: merged });
   } catch (error) {
+    next(error);
+  }
+}
+
+export async function uploadThemeMusicFile(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    if (!req.file) {
+      throw new AppError('Vui lòng chọn file nhạc định dạng .mp3.', 400);
+    }
+
+    const url = `/uploads/music/${req.file.filename}`;
+    const fileName = req.file.originalname || req.file.filename;
+    res.json({ url, fileName });
+  } catch (error) {
+    if (req.file && fs.existsSync(req.file.path)) {
+      fs.unlink(req.file.path, () => {});
+    }
     next(error);
   }
 }

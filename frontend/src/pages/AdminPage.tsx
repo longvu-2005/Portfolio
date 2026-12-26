@@ -150,6 +150,7 @@ export const AdminPage: React.FC = () => {
   const [guestbookEntries, setGuestbookEntries] = useState<GuestbookEntry[]>([]);
   const [cvInfo, setCvInfo] = useState<CvInfo>({ url: null, fileName: null });
   const [uploadingCv, setUploadingCv] = useState(false);
+  const [uploadingMusic, setUploadingMusic] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const [editingMessageTheme, setEditingMessageTheme] = useState<ThemeMode>(theme);
@@ -382,6 +383,55 @@ export const AdminPage: React.FC = () => {
       message.success('Đã lưu nhạc nền cho giao diện này!');
     } catch {
       message.error('Không thể lưu nhạc nền.');
+    }
+  };
+
+  const handleUploadMusicFile = async (file: File) => {
+    const isLt15M = file.size / 1024 / 1024 < 15;
+    if (!isLt15M) {
+      message.error('File nhạc .mp3 tối đa 15MB.');
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append('music', file);
+    setUploadingMusic(true);
+    try {
+      const res = await settingsApi.uploadThemeMusic(formData);
+      const cleanName = res.fileName.replace(/\.mp3$/i, '');
+      const nextMusic = {
+        ...draftMusic,
+        [editingMessageTheme]: {
+          enabled: true,
+          url: res.url,
+          title: draftMusic[editingMessageTheme].title || cleanName,
+        },
+      };
+      setDraftMusic(nextMusic);
+      await saveThemeMusic(nextMusic);
+      message.success(`Đã tải lên và áp dụng bài "${res.fileName}"!`);
+    } catch {
+      message.error('Upload nhạc thất bại. Chỉ hỗ trợ file .mp3 tối đa 15MB.');
+    } finally {
+      setUploadingMusic(false);
+    }
+  };
+
+  const handleClearThemeMusic = async () => {
+    const nextMusic = {
+      ...draftMusic,
+      [editingMessageTheme]: {
+        enabled: false,
+        url: '',
+        title: '',
+      },
+    };
+    setDraftMusic(nextMusic);
+    try {
+      await saveThemeMusic(nextMusic);
+      message.success('Đã xóa nhạc nền của giao diện này.');
+    } catch {
+      message.error('Không thể xóa nhạc nền.');
     }
   };
 
@@ -914,36 +964,78 @@ export const AdminPage: React.FC = () => {
             </div>
 
             {/* Ambient Music Configuration per Theme */}
-            <div className="mt-5 grid grid-cols-1 gap-3 border-t border-white/10 pt-4 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 flex items-center gap-1.5 text-xs text-[#c3bfe6]">
+            <div className="mt-5 border-t border-white/10 pt-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#fbfaff]">
                   <CustomerServiceOutlined />
-                  <span>Link nhạc nền (.mp3 URL)</span>
-                </label>
-                <Input
-                  value={currentMusicDraft.url}
-                  onChange={(e) => handleUpdateMusicField('url', e.target.value)}
-                  placeholder="https://.../ambient.mp3"
+                  <span>Nhạc nền cho Theme đang chọn</span>
+                </div>
+
+                <Switch
+                  checked={currentMusicDraft.enabled}
+                  onChange={(checked) => handleUpdateMusicField('enabled', checked)}
+                  checkedChildren="Bật nhạc nền"
+                  unCheckedChildren="Đang tắt"
                 />
               </div>
-              <div>
-                <label className="mb-1 block text-xs text-[#c3bfe6]">
-                  Tên bài hát / Mood
-                </label>
-                <Input
-                  value={currentMusicDraft.title}
-                  onChange={(e) => handleUpdateMusicField('title', e.target.value)}
-                  placeholder="VD: Lo-fi Chill Night"
-                />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs text-[#c3bfe6]">
+                    Dán link nhạc (.mp3 URL) hoặc tải file lên bên cạnh
+                  </label>
+                  <Input
+                    value={currentMusicDraft.url}
+                    onChange={(e) => handleUpdateMusicField('url', e.target.value)}
+                    placeholder="https://.../ambient.mp3 hoặc /uploads/music/..."
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-[#c3bfe6]">
+                    Tên bài hát / Mood
+                  </label>
+                  <Input
+                    value={currentMusicDraft.title}
+                    onChange={(e) => handleUpdateMusicField('title', e.target.value)}
+                    placeholder="VD: Lo-fi Chill Night"
+                  />
+                </div>
               </div>
-              <div className="flex items-end justify-end">
-                <Button
-                  icon={<CustomerServiceOutlined />}
-                  loading={savingMusic}
-                  onClick={handleSaveThemeMusic}
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <Upload
+                  accept=".mp3,audio/mpeg"
+                  showUploadList={false}
+                  beforeUpload={(file) => {
+                    handleUploadMusicFile(file);
+                    return false;
+                  }}
                 >
-                  Lưu nhạc cho giao diện này
-                </Button>
+                  <Button icon={<UploadOutlined />} loading={uploadingMusic}>
+                    Tải file .mp3 từ máy (tối đa 15MB)
+                  </Button>
+                </Upload>
+
+                <Space wrap>
+                  {(currentMusicDraft.url || currentMusicDraft.enabled) && (
+                    <Button
+                      danger
+                      icon={<DeleteOutlined />}
+                      loading={savingMusic}
+                      onClick={handleClearThemeMusic}
+                    >
+                      Xóa nhạc
+                    </Button>
+                  )}
+                  <Button
+                    type="primary"
+                    icon={<CustomerServiceOutlined />}
+                    loading={savingMusic}
+                    onClick={handleSaveThemeMusic}
+                  >
+                    Lưu nhạc cho giao diện này
+                  </Button>
+                </Space>
               </div>
             </div>
           </div>

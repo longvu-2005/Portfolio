@@ -1,70 +1,77 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CustomerServiceOutlined, PauseOutlined, SoundOutlined } from '@ant-design/icons';
+import { resolveImageUrl } from '../../api/axiosClient';
 import { useTheme } from '../../context/ThemeContext';
 
 export const AmbientMusicPlayer: React.FC = () => {
   const { theme, themeMusic } = useTheme();
   const currentTrack = themeMusic[theme];
-  const hasTrack = Boolean(currentTrack?.url?.trim());
+  const hasActiveTrack =
+    Boolean(currentTrack?.enabled) && Boolean(currentTrack?.url?.trim());
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [playing, setPlaying] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
 
-  // Stop & reset when theme or track changes (never auto-play unprompted)
+  // Strictly OFF by default and reset whenever theme or track changes
   useEffect(() => {
-    setPlaying(false);
+    setIsPlaying(false);
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
-  }, [theme, currentTrack?.url]);
+  }, [theme, currentTrack?.url, currentTrack?.enabled]);
 
-  if (!hasTrack) return null;
+  if (!hasActiveTrack) return null;
 
   const togglePlay = async () => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    if (playing) {
+    if (isPlaying) {
       audio.pause();
-      setPlaying(false);
+      setIsPlaying(false);
     } else {
       try {
         await audio.play();
-        setPlaying(true);
+        setIsPlaying(true);
       } catch {
-        setPlaying(false);
+        setIsPlaying(false);
       }
     }
   };
 
   return (
     <div className="fixed bottom-4 left-4 z-50">
-      <audio ref={audioRef} src={currentTrack.url} loop preload="none" />
+      <audio
+        ref={audioRef}
+        src={resolveImageUrl(currentTrack.url)}
+        loop
+        preload="none"
+      />
 
       <button
         type="button"
         onClick={togglePlay}
-        title={playing ? 'Tạm dừng nhạc nền' : 'Phát nhạc nền'}
+        title={isPlaying ? 'Tạm dừng nhạc nền' : 'Phát nhạc nền'}
         className="cosmic-glass group flex cursor-pointer items-center gap-2.5 rounded-full px-3.5 py-2 text-xs font-medium text-[var(--text-main)] shadow-lg transition-all hover:border-[var(--accent)] hover:shadow-[0_0_20px_var(--spotlight)]"
       >
         <span
           className={`flex h-7 w-7 items-center justify-center rounded-full text-xs text-[#fbfaff] ${
-            playing ? 'animate-spin' : ''
+            isPlaying ? 'animate-spin' : ''
           }`}
           style={{
             background: 'linear-gradient(135deg, var(--accent), var(--accent-2))',
             animationDuration: '4s',
           }}
         >
-          {playing ? <PauseOutlined /> : <CustomerServiceOutlined />}
+          {isPlaying ? <PauseOutlined /> : <CustomerServiceOutlined />}
         </span>
 
         <span className="max-w-[140px] truncate text-left">
           {currentTrack.title || 'Ambient Audio'}
         </span>
 
-        {playing && <SoundOutlined className="text-[var(--accent-2)]" />}
+        {isPlaying && <SoundOutlined className="text-[var(--accent-2)]" />}
       </button>
     </div>
   );

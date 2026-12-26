@@ -5,6 +5,7 @@ import { Request } from 'express';
 
 export const UPLOADS_DIR = path.resolve(__dirname, '../../uploads');
 export const CV_UPLOADS_DIR = path.resolve(__dirname, '../../uploads/cv');
+export const MUSIC_UPLOADS_DIR = path.resolve(__dirname, '../../uploads/music');
 
 if (!fs.existsSync(UPLOADS_DIR)) {
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -12,6 +13,10 @@ if (!fs.existsSync(UPLOADS_DIR)) {
 
 if (!fs.existsSync(CV_UPLOADS_DIR)) {
   fs.mkdirSync(CV_UPLOADS_DIR, { recursive: true });
+}
+
+if (!fs.existsSync(MUSIC_UPLOADS_DIR)) {
+  fs.mkdirSync(MUSIC_UPLOADS_DIR, { recursive: true });
 }
 
 const IMAGE_MIME_TYPES = new Set([
@@ -112,5 +117,36 @@ export const uploadCvPdf = multer({
   },
   limits: {
     fileSize: 10 * 1024 * 1024, // 10 MB
+  },
+});
+
+const musicStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    cb(null, MUSIC_UPLOADS_DIR);
+  },
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase() || '.mp3';
+    const baseName = path
+      .basename(file.originalname, ext)
+      .replace(/[^a-zA-Z0-9_-]/g, '-')
+      .slice(0, 40);
+    cb(null, `${baseName || 'track'}-${Date.now()}${ext}`);
+  },
+});
+
+export const uploadMusicMp3 = multer({
+  storage: musicStorage,
+  fileFilter: (_req, file, cb) => {
+    const isMp3Mime =
+      file.mimetype === 'audio/mpeg' || file.mimetype === 'audio/mp3';
+    const isMp3Ext = path.extname(file.originalname).toLowerCase() === '.mp3';
+    if (isMp3Mime || isMp3Ext) {
+      cb(null, true);
+    } else {
+      cb(new Error('Chỉ chấp nhận file nhạc định dạng .mp3.'));
+    }
+  },
+  limits: {
+    fileSize: 15 * 1024 * 1024, // 15 MB
   },
 });

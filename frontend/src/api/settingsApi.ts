@@ -20,6 +20,7 @@ export interface ThemeMessageConfig {
 export type ThemeMessagesMap = Record<ThemeMode, ThemeMessageConfig>;
 
 export interface ThemeMusicConfig {
+  enabled: boolean;
   url: string;
   title: string;
 }
@@ -32,13 +33,13 @@ export interface CvInfo {
 }
 
 export const DEFAULT_THEME_MUSIC: ThemeMusicMap = {
-  violet: { url: '', title: '' },
-  crimson: { url: '', title: '' },
-  emerald: { url: '', title: '' },
-  amber: { url: '', title: '' },
-  ocean: { url: '', title: '' },
-  newyear: { url: '', title: '' },
-  tet: { url: '', title: '' },
+  violet: { enabled: false, url: '', title: '' },
+  crimson: { enabled: false, url: '', title: '' },
+  emerald: { enabled: false, url: '', title: '' },
+  amber: { enabled: false, url: '', title: '' },
+  ocean: { enabled: false, url: '', title: '' },
+  newyear: { enabled: false, url: '', title: '' },
+  tet: { enabled: false, url: '', title: '' },
 };
 
 export const DEFAULT_THEME_MESSAGES: ThemeMessagesMap = {
@@ -117,6 +118,17 @@ export const settingsApi = {
     const { data } = await axiosClient.put<{ themeMusic: ThemeMusicMap }>(
       '/settings/theme-music',
       { themeMusic }
+    );
+    return data;
+  },
+
+  async uploadThemeMusic(
+    formData: FormData
+  ): Promise<{ url: string; fileName: string }> {
+    const { data } = await axiosClient.post<{ url: string; fileName: string }>(
+      '/settings/theme-music/upload',
+      formData,
+      { headers: { 'Content-Type': 'multipart/form-data' } }
     );
     return data;
   },
