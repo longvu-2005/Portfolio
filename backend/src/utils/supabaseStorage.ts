@@ -47,17 +47,24 @@ export async function uploadBufferToStorage(
 }
 
 /**
- * Deletes an existing file from Supabase Storage given its public URL.
+ * Deletes an existing file from Supabase Storage given its public URL or storage path.
  */
-export async function deleteFileFromStorage(publicUrl?: string | null): Promise<void> {
-  if (!publicUrl || !env.supabaseUrl) return;
+export async function deleteFileFromStorage(
+  publicUrlOrPath?: string | null
+): Promise<void> {
+  if (!publicUrlOrPath || !env.supabaseUrl) return;
 
   const bucket = env.supabaseStorageBucket;
   const marker = `/storage/v1/object/public/${bucket}/`;
-  const idx = publicUrl.indexOf(marker);
-  if (idx === -1) return;
+  const idx = publicUrlOrPath.indexOf(marker);
 
-  const storagePath = decodeURIComponent(publicUrl.slice(idx + marker.length));
+  const storagePath =
+    idx !== -1
+      ? decodeURIComponent(publicUrlOrPath.slice(idx + marker.length))
+      : !publicUrlOrPath.startsWith('http')
+        ? publicUrlOrPath.replace(/^\/+/, '')
+        : '';
+
   if (!storagePath) return;
 
   try {

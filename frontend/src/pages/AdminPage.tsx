@@ -42,6 +42,7 @@ import { AdminAccount, authApi } from '../api/authApi';
 import { resolveImageUrl } from '../api/axiosClient';
 import { categoryApi } from '../api/categoryApi';
 import { guestbookApi } from '../api/guestbookApi';
+import { musicApi, MusicTrack } from '../api/musicApi';
 import { projectApi } from '../api/projectApi';
 import {
   CvInfo,
@@ -141,6 +142,7 @@ export const AdminPage: React.FC = () => {
     savingMessages,
     themeMusic,
     saveThemeMusic,
+    refreshThemeMusic,
     savingMusic,
   } = useTheme();
   const [items, setItems] = useState<Project[]>([]);
@@ -148,6 +150,9 @@ export const AdminPage: React.FC = () => {
   const [accounts, setAccounts] = useState<AdminAccount[]>([]);
   const [timelineItems, setTimelineItems] = useState<TimelineItem[]>([]);
   const [guestbookEntries, setGuestbookEntries] = useState<GuestbookEntry[]>([]);
+  const [musicTracks, setMusicTracks] = useState<MusicTrack[]>([]);
+  const [newTrackTitle, setNewTrackTitle] = useState('');
+  const [uploadingLibraryTrack, setUploadingLibraryTrack] = useState(false);
   const [cvInfo, setCvInfo] = useState<CvInfo>({ url: null, fileName: null });
   const [uploadingCv, setUploadingCv] = useState(false);
   const [uploadingMusic, setUploadingMusic] = useState(false);
@@ -188,6 +193,7 @@ export const AdminPage: React.FC = () => {
         timelineList,
         guestbookList,
         cvRes,
+        trackList,
       ] = await Promise.all([
         projectApi.getAll(),
         categoryApi.getAll(),
@@ -195,6 +201,7 @@ export const AdminPage: React.FC = () => {
         timelineApi.getAll(),
         guestbookApi.getAllAdmin(),
         settingsApi.getCvInfo(),
+        musicApi.getAll().catch(() => []),
       ]);
       setItems(projectList);
       setCategories(categoryList);
@@ -202,6 +209,8 @@ export const AdminPage: React.FC = () => {
       setTimelineItems(timelineList);
       setGuestbookEntries(guestbookList);
       setCvInfo(cvRes);
+      setMusicTracks(trackList);
+      await refreshThemeMusic();
     } catch {
       message.error('Không thể tải dữ liệu quản trị.');
     } finally {
@@ -432,6 +441,66 @@ export const AdminPage: React.FC = () => {
       message.success('Đã xóa nhạc nền của giao diện này.');
     } catch {
       message.error('Không thể xóa nhạc nền.');
+    }
+  };
+
+  const handleUploadLibraryTrack = async (file: File) => {
+    const isLt15M = file.size / 1024 / 1024 < 15;
+    if (!isLt15M) {
+      message.error('File nhạc .mp3 tối đa 15MB.');
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append('music', file);
+    if (newTrackTitle.trim()) {
+      formData.append('title', newTrackTitle.trim());
+    }
+
+    setUploadingLibraryTrack(true);
+    try {
+      const created = await musicApi.upload(formData);
+      setMusicTracks((prev) => [created, ...prev]);
+      setNewTrackTitle('');
+      message.success(`Đã tải lên bài "${created.title}" vào thư viện nhạc.`);
+    } catch {
+      message.error('Upload nhạc thất bại. Chỉ hỗ trợ file .mp3 tối đa 15MB.');
+    } finally {
+      setUploadingLibraryTrack(false);
+    }
+  };
+
+  const handleAssignTrackToTheme = async (
+    track: MusicTrack,
+    targetTheme: ThemeMode
+  ) => {
+    const nextMusic = {
+      ...draftMusic,
+      [targetTheme]: {
+        enabled: true,
+        url: track.fileUrl,
+        title: track.title,
+      },
+    };
+    setDraftMusic(nextMusic);
+    try {
+      await saveThemeMusic(nextMusic);
+      const themeLabel =
+        THEME_OPTIONS.find((t) => t.key === targetTheme)?.name ?? targetTheme;
+      message.success(`Đã gán bài "${track.title}" cho ${themeLabel}!`);
+    } catch {
+      message.error('Không thể gán bài hát cho theme.');
+    }
+  };
+
+  const handleDeleteLibraryTrack = async (trackId: number) => {
+    try {
+      await musicApi.remove(trackId);
+      setMusicTracks((prev) => prev.filter((t) => t.id !== trackId));
+      await refreshThemeMusic();
+      message.success('Đã xóa bài hát khỏi thư viện và Storage.');
+    } catch {
+      message.error('Không thể xóa bài hát.');
     }
   };
 
@@ -1037,6 +1106,145 @@ export const AdminPage: React.FC = () => {
                   </Button>
                 </Space>
               </div>
+            </div>
+
+            {/* Music Library Management Table */}
+            <div className="mt-6 border-t border-white/10 pt-5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="m-0 flex items-center gap-2 text-sm font-bold text-[#fbfaff]">
+                    <CustomerServiceOutlined />
+                    <span>Quản Lý Thư Viện Nhạc ({musicTracks.length})</span>
+                  </h3>
+                  <p className="m-0 mt-0.5 text-xs text-[#c3bfe6]">
+                    Upload nhiều bài .mp3 lên Supabase Storage, nghe thử và chọn bài phát cho từng Theme.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    value={newTrackTitle}
+                    onChange={(e) => setNewTrackTitle(e.target.value)}
+                    placeholder="Tên bài hát (tuỳ chọn)"
+                    style={{ width: 200 }}
+                  />
+                  <Upload
+                    accept=".mp3,audio/mpeg"
+                    showUploadList={false}
+                    beforeUpload={(file) => {
+                      handleUploadLibraryTrack(file);
+                      return false;
+                    }}
+                  >
+                    <Button
+                      type="primary"
+                      icon={<UploadOutlined />}
+                      loading={uploadingLibraryTrack}
+                    >
+                      Tải lên bài .mp3 mới
+                    </Button>
+                  </Upload>
+                </div>
+              </div>
+
+              <Table
+                rowKey="id"
+                dataSource={musicTracks}
+                loading={loading}
+                pagination={{ pageSize: 5, hideOnSinglePage: true }}
+                scroll={{ x: 'max-content' }}
+                locale={{
+                  emptyText: (
+                    <span className="text-xs text-[#c3bfe6]">
+                      Chưa có bài nhạc nào trong thư viện.
+                    </span>
+                  ),
+                }}
+                columns={[
+                  {
+                    title: 'Tên bài hát',
+                    dataIndex: 'title',
+                    key: 'title',
+                    render: (title: string, record: MusicTrack) => {
+                      const assignedThemes = THEME_OPTIONS.filter(
+                        (opt) =>
+                          themeMusic[opt.key]?.enabled &&
+                          themeMusic[opt.key]?.url === record.fileUrl
+                      );
+                      return (
+                        <div>
+                          <p className="m-0 font-semibold text-[#fbfaff]">{title}</p>
+                          {assignedThemes.length > 0 && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {assignedThemes.map((t) => (
+                                <Tag
+                                  key={t.key}
+                                  color="purple"
+                                  className="m-0 rounded-full text-[10px]"
+                                >
+                                  {t.key}
+                                </Tag>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    },
+                  },
+                  {
+                    title: 'Nghe thử',
+                    dataIndex: 'fileUrl',
+                    key: 'preview',
+                    width: 240,
+                    render: (url: string) => (
+                      <audio
+                        controls
+                        preload="none"
+                        src={resolveImageUrl(url)}
+                        className="h-8 max-w-[220px]"
+                      />
+                    ),
+                  },
+                  {
+                    title: 'Chọn phát cho theme',
+                    key: 'assignTheme',
+                    width: 200,
+                    render: (_: unknown, record: MusicTrack) => (
+                      <Select
+                        placeholder="Gán cho theme..."
+                        value={undefined}
+                        style={{ width: 180 }}
+                        onChange={(val: ThemeMode) =>
+                          handleAssignTrackToTheme(record, val)
+                        }
+                        options={THEME_OPTIONS.map((t) => ({
+                          label: t.name,
+                          value: t.key,
+                        }))}
+                      />
+                    ),
+                  },
+                  {
+                    title: 'Thao tác',
+                    key: 'actions',
+                    width: 100,
+                    render: (_: unknown, record: MusicTrack) => (
+                      <Popconfirm
+                        title="Xóa bài hát này?"
+                        description="File sẽ bị xóa khỏi DB và Supabase Storage."
+                        okText="Xóa"
+                        cancelText="Hủy"
+                        okButtonProps={{ danger: true }}
+                        onConfirm={() => handleDeleteLibraryTrack(record.id)}
+                      >
+                        <Button size="small" danger icon={<DeleteOutlined />}>
+                          Xóa
+                        </Button>
+                      </Popconfirm>
+                    ),
+                  },
+                ]}
+              />
             </div>
           </div>
         </section>

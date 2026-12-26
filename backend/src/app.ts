@@ -5,6 +5,7 @@ import { errorHandler } from './middlewares/error.middleware';
 import authRoutes from './routes/auth.routes';
 import categoryRoutes from './routes/category.routes';
 import guestbookRoutes from './routes/guestbook.routes';
+import musicRoutes from './routes/music.routes';
 import projectRoutes from './routes/project.routes';
 import settingsRoutes from './routes/settings.routes';
 import timelineRoutes from './routes/timeline.routes';
@@ -58,6 +59,7 @@ app.use('/api/projects', projectRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/timeline', timelineRoutes);
 app.use('/api/guestbook', guestbookRoutes);
+app.use('/api/music', musicRoutes);
 
 // Centralized Error Handler
 app.use(errorHandler);

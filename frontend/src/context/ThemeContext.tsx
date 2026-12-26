@@ -28,6 +28,7 @@ interface ThemeContextValue {
   savingMessages: boolean;
   themeMusic: ThemeMusicMap;
   saveThemeMusic: (nextMusic: ThemeMusicMap) => Promise<void>;
+  refreshThemeMusic: () => Promise<void>;
   savingMusic: boolean;
 }
 
@@ -108,6 +109,15 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  const refreshThemeMusic = async () => {
+    try {
+      const res = await settingsApi.getThemeMusic();
+      setThemeMusic({ ...DEFAULT_THEME_MUSIC, ...res.themeMusic });
+    } catch {
+      // Ignore refresh error
+    }
+  };
+
   return (
     <ThemeContext.Provider
       value={{
@@ -120,6 +130,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         savingMessages,
         themeMusic,
         saveThemeMusic,
+        refreshThemeMusic,
         savingMusic,
       }}
     >
